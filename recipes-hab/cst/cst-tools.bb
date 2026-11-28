@@ -1,138 +1,45 @@
-LICENSE = "BSD-3-Clause & LGPL-2.1-only"
-LIC_FILES_CHKSUM = "file://licenses/LICENSE.bsd3;md5=1ef4297097d818a9787ed775218c133f \
-                    file://licenses/LICENSE.hidapi;md5=7c3949a631240cb6c31c50f3eb696077 \
-                    file://licenses/LICENSE.json-c;md5=de54b60fbbc35123ba193fea8ee216f2 \
-                    file://licenses/LICENSE.liboqs;md5=4b93ef2da47496727a4e8a59f443844e \
-                    file://licenses/LICENSE.libp11;md5=fad9b3332be894bab9bc501572864b29 \
-                    file://licenses/LICENSE.libusb;md5=fbc093901857fcd118f065f900982c24 \
-                    file://licenses/LICENSE.openssl;md5=3441526b1df5cc01d812c7dfc218cea6 \
-                    file://licenses/LICENSE.oqsprovider;md5=ab9b4308908ace39992d3080dd26824a"
+SUMMARY = "CompuLab i.MX8MP HABv4 signed artifacts and shell helpers"
+LICENSE = "MIT"
+LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda2f7b4f302"
 
-SRC_URI = "git://github.com/compulab-yokneam/cst-tools.git;protocol=https;branch=cst-4.0.0-devel"
+SRC_URI = "file://compulab-hab"
+S = "${UNPACKDIR}"
+B = "${WORKDIR}/build"
+inherit deploy compulab-hab-signing
 
-PV = "1.4"
-SRCREV = "${AUTOREV}"
+DEPENDS += "bash-native coreutils-native"
+PACKAGE_ARCH = "${MACHINE_ARCH}"
+COMPATIBLE_MACHINE = "(compulab-mx8mp)"
+COMPULAB_HAB_KERNEL_ADDRESS ?= "0x40400000"
+COMPULAB_HAB_KERNEL_IMAGE ?= "${DEPLOY_DIR_IMAGE}/Image"
+do_compile[depends] += "u-boot-compulab:do_deploy virtual/kernel:do_deploy"
+COMPULAB_HAB_SRK_CERT_CHECKSUMS = "${@' '.join('%s/crts/SRK%d_sha256_%s_65537_v3_ca_crt.pem:True' % (d.getVar('COMPULAB_HAB_KEY_DIR'), n, d.getVar('COMPULAB_HAB_KEY_BITS')) for n in range(1, 5)) if d.getVar('COMPULAB_HAB_ENABLE') == '1' else ''}"
+do_compile[file-checksums] += "${COMPULAB_HAB_SRK_CERT_CHECKSUMS}"
 
-DEPENDS = "openssl-native imx-boot linux-compulab dtc-native"
-
-S = "${WORKDIR}/git"
-
-do_configure () {
-    SOC=imx8 DEST=${DEPLOY_DIR_IMAGE} SRC=${S} ${S}/bootstrap.sh
+do_compile() {
+    [ "${COMPULAB_HAB_ENABLE}" = "1" ] || bbfatal "Set COMPULAB_HAB_ENABLE = 1 to build signed artifacts"
+    compulab_hab_setup
+    export SRKTOOL="${COMPULAB_HAB_SRKTOOL}"
+    export HAB_KEY_BITS="${COMPULAB_HAB_KEY_BITS}"
+    bash "${S}/compulab-hab" kernel "${COMPULAB_HAB_KERNEL_IMAGE}" "${B}/Image.signed" "${COMPULAB_HAB_KERNEL_ADDRESS}"
+    bash "${S}/compulab-hab" fuses "${COMPULAB_HAB_KEY_DIR}" "${B}/fuses"
 }
-
-do_compile_fuse () {
-    cd ${DEPLOY_DIR_IMAGE}/cst-tools
-    oe_runmake fuse
-}
-
-do_compile_kernel () {
-    cd ${DEPLOY_DIR_IMAGE}/cst-tools
-    oe_runmake -j 1 kernel
-}
-
-do_compile_bootloader () {
-    cd ${DEPLOY_DIR_IMAGE}/cst-tools
-    oe_runmake imx-boot
-}
-
-do_compile_uefi () {
-    cd ${DEPLOY_DIR_IMAGE}/cst-tools
-    oe_runmake uefi
-}
-
-do_compile_conf_init () {
-    cd ${DEPLOY_DIR_IMAGE}/cst-tools/hab
-    oe_runmake __flash.bin_0riginal__
-    oe_runmake flash.bin-with_conf
-}
-
-do_compile_init () {
-    cd ${DEPLOY_DIR_IMAGE}/cst-tools
-    oe_runmake clean
-    oe_runmake prebuild
-}
-
-do_compile () {
-    do_compile_conf_init
-    do_compile_init
-    do_compile_fuse
-    do_compile_kernel
-    do_compile_bootloader
-    do_compile_uefi
-}
-do_compile[depends] += "imx-boot:do_compile_hab"
-do_compile[depends] += "u-boot:do_compile_hab"
-do_compile[depends] += "linux-compulab:do_compile_hab"
-do_compile[depends] += "grub-efi:do_compile_hab"
 
 do_deploy() {
-    cp ${DEPLOY_DIR_IMAGE}/cst-tools/hab/signed/k/Image ${DEPLOY_DIR_IMAGE}/Image.signed
-    cp ${DEPLOY_DIR_IMAGE}/cst-tools/hab/signed/u/flash.bin ${DEPLOY_DIR_IMAGE}/flash.bin.signed
-    cp ${DEPLOY_DIR_IMAGE}/cst-tools/hab/signed/f/fuse.out ${DEPLOY_DIR_IMAGE}/fuse.out
-    cp -a  ${S}/imx8/shell ${DEPLOY_DIR_IMAGE}/cst-tools/
-}
-
-do_deploy:append() {
-    if ${@bb.utils.contains('DISTRO_FEATURES', 'compulab-uefi', 'true', 'false', d)};then
-        cp ${DEPLOY_DIR_IMAGE}/cst-tools/hab/signed/uefi/bootaa64.efi ${DEPLOY_DIR_IMAGE}/bootaa64.efi.signed
-    fi
-}
-
-addtask deploy before do_install after do_compile
-
-do_cleanup_signed() {
-    rm -rf ${DEPLOY_DIR_IMAGE}/cst-tools/hab/signed
-}
-addtask cleanup_signed
-do_cleanup_signed[nostamp] = "1"
-do_clean[depends] += "${PN}:do_cleanup_signed"
-
-do_cleanup() {
-    rm -rf ${DEPLOY_DIR_IMAGE}/cst-tools
-}
-addtask cleanup
-do_cleanup[nostamp] = "1"
-do_cleanall[depends] += "${PN}:do_cleanup"
-
-do_install () {
-    install -d ${D}/boot/
-    for ff in f/fuse.out k/hab_auth_img.cmd u/flash.bin;do
-            f=$(basename ${ff})
-            install -m 0644 ${DEPLOY_DIR_IMAGE}/cst-tools/hab/signed/${ff} ${D}/boot/${f}
+    for hab_file in Image.signed Image.signed.data Image.signed.csf.txt Image.signed.csf.bin hab_auth_img.cmd; do
+        install -m 0644 "${B}/$hab_file" "${DEPLOYDIR}/$hab_file"
     done
-    mv ${D}/boot/flash.bin ${D}/boot/flash.bin.signed
-
-    install -d ${D}/opt/cst/boot/
-    for ff in k/Image uefi/bootaa64.efi;do
-            f=$(basename ${ff})
-            install -m 0644 ${DEPLOY_DIR_IMAGE}/cst-tools/hab/signed/${ff} ${D}/opt/cst/boot/${f}
+    for hab_file in SRK_1_2_3_4_table.bin SRK_1_2_3_4_fuse.bin fuse.out; do
+        install -m 0644 "${B}/fuses/$hab_file" "${DEPLOYDIR}/$hab_file"
     done
-
-    fakeroot cp -a ${DEPLOY_DIR_IMAGE}/cst-tools/ca ${D}/opt/cst/
-    fakeroot cp -a ${DEPLOY_DIR_IMAGE}/cst-tools/keys ${D}/opt/cst/
-    fakeroot cp -a ${DEPLOY_DIR_IMAGE}/cst-tools/crts ${D}/opt/cst/
-    fakeroot cp -a ${DEPLOY_DIR_IMAGE}/cst-tools/tools ${D}/opt/cst/
-    fakeroot cp -a ${DEPLOY_DIR_IMAGE}/cst-tools/hab ${D}/opt/cst/
-    fakeroot cp -a ${DEPLOY_DIR_IMAGE}/cst-tools/shell ${D}/opt/cst/
-
-    cd ${D}/opt/cst/keys
-    rm -rf $(find | awk '/\.h|\.bat|\.exe|\.old|\.attr/')
-    cd -
-
-    cd ${D}/opt/cst/hab
-    rm -rf $(ls | awk '/signed|bl31.bin|tee.bin|u-boot/')
-    cd -
-
-    fakeroot install -m 0644 ${DEPLOY_DIR_IMAGE}/cst-tools/Makefile ${D}/opt/cst/Makefile
 }
+addtask deploy after do_compile before do_build
 
-PROVIDES = "cst-tools"
-
-FILES:${PN} = " \
-    /boot/* \
-    /opt/* \
-"
-
-PACKAGE_ARCH = "${MACHINE_ARCH}"
-RDEPENDS:${PN} += "bash imx-code-signing-tool binutils cl-uboot"
+do_install() {
+    install -d "${D}${bindir}" "${D}/boot"
+    install -m 0755 "${S}/compulab-hab" "${D}${bindir}/compulab-hab"
+    install -m 0644 "${B}/Image.signed" "${D}/boot/Image.signed"
+    install -m 0644 "${B}/hab_auth_img.cmd" "${D}/boot/hab_auth_img.cmd"
+}
+FILES:${PN} += "/boot/Image.signed /boot/hab_auth_img.cmd"
+RDEPENDS:${PN} += "bash coreutils imx-cst"

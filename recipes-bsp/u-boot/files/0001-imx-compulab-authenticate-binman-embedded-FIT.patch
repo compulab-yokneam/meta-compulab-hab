@@ -1,0 +1,77 @@
+From: Valentin Raevsky <valentin@compulab.co.il>
+Subject: [PATCH] imx: compulab: authenticate binman embedded FIT before loading
+
+The inherited binman layout signs an embedded FIT at SPL_LOAD_FIT_ADDRESS.
+The NXP external-FIT hooks instead expect an SPL-provided header hash or a
+second header signature, and choose a staging address below TEXT_BASE.
+
+Use the signed staging address, read one appended IVT/CSF area, check its
+pointers, and authenticate before any payload is extracted. Skip the later
+legacy authentication call for this already authenticated FIT. Authentication
+failure is fatal on closed devices; preserve NXP HAB behavior on open devices.
+Other boards retain their path.
+
+Upstream-Status: Inappropriate [CompuLab board integration]
+Signed-off-by: Valentin Raevsky <valentin@compulab.co.il>
+
+--- a/arch/arm/mach-imx/spl.c
++++ b/arch/arm/mach-imx/spl.c
+@@ -333,7 +333,11 @@
+ 	 */
+ 
+ 	size = ALIGN(size, 0x1000);
+-	size += 2 * CONFIG_CSF_SIZE;
++	/* Binman appends one IVT/CSF area to the embedded FIT. */
++	if (IS_ENABLED(CONFIG_TARGET_COMPULAB_IMX8MP))
++		size += CONFIG_CSF_SIZE;
++	else
++		size += 2 * CONFIG_CSF_SIZE;
+ 
+ 	if (size > CONFIG_SYS_BOOTM_LEN)
+ 		panic("spl: ERROR: image too big\n");
+@@ -345,6 +349,10 @@
+ void *board_spl_fit_buffer_addr(ulong fit_size, int sectors, int bl_len)
+ {
+ 	int align_len = ARCH_DMA_MINALIGN - 1;
++
++	/* CST signs the embedded FIT at this fixed staging address. */
++	if (IS_ENABLED(CONFIG_TARGET_COMPULAB_IMX8MP))
++		return (void *)CONFIG_SPL_LOAD_FIT_ADDRESS;
+ 
+ 	/* Some devices like SDP, NOR, NAND, SPI are using bl_len =1, so their fit address
+ 	 * is different with SD/MMC, this cause mismatch with signed address. Thus, adjust
+@@ -406,6 +414,23 @@
+ 	unsigned long offset;
+ 	unsigned long size;
+ 	u8 *tmp = (u8 *)fit;
++
++#if defined(CONFIG_IMX_HAB) && defined(CONFIG_TARGET_COMPULAB_IMX8MP)
++	/* Authenticate the entire embedded FIT before extracting any payload. */
++	offset = ALIGN(fdt_totalsize(fit), 0x1000);
++	ivt = (struct ivt *)(tmp + offset);
++	if ((uintptr_t)fit != CONFIG_SPL_LOAD_FIT_ADDRESS ||
++	    ivt->hdr.magic != IVT_HEADER_MAGIC ||
++	    ivt->self != CONFIG_SPL_LOAD_FIT_ADDRESS + offset ||
++	    ivt->csf != ivt->self + IVT_SIZE)
++		panic("spl: ERROR: invalid binman FIT IVT\n");
++
++	if (imx_hab_authenticate_image((uintptr_t)fit,
++				      offset + CONFIG_CSF_SIZE, offset))
++		panic("spl: ERROR: binman FIT authentication failed\n");
++
++	return (void *)fit;
++#endif
+ 
+ 	if (IS_ENABLED(CONFIG_IMX_HAB)) {
+ 		if (IS_ENABLED(CONFIG_IMX_SPL_FIT_FDT_SIGNATURE)) {
+@@ -522,7 +547,9 @@
+ 	int ret;
+ #endif
+ 
+-	if (IS_ENABLED(CONFIG_IMX_HAB)) {
++	/* CompuLab's embedded FIT was authenticated before payload extraction. */
++	if (IS_ENABLED(CONFIG_IMX_HAB) &&
++	    !IS_ENABLED(CONFIG_TARGET_COMPULAB_IMX8MP)) {
+ 		u32 offset = ALIGN(fdt_totalsize(fit), 0x1000);
+ 
+ 		if (imx_hab_authenticate_image((uintptr_t)fit,

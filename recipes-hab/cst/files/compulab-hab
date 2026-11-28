@@ -1,0 +1,131 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Sign a raw ARM64 Image or export HABv4 SRK fuse values. Never programs fuses.
+set -euo pipefail
+
+fail() { echo "compulab-hab: $*" >&2; exit 1; }
+need_file() { [[ -s $1 ]] || fail "Missing input: $1"; }
+le32() {
+    local value=$1 byte
+    for byte in 0 8 16 24; do
+        printf -v octet '\\%03o' "$(( (value >> byte) & 255 ))"
+        printf '%b' "$octet"
+    done
+}
+
+command=${1:-help}
+shift || true
+case "$command" in
+kernel)
+    [[ $# == 3 ]] || fail 'Usage: compulab-hab kernel INPUT OUTPUT LOAD_ADDRESS'
+    input=$(realpath "$1")
+    output=$(realpath -m "$2")
+    [[ $3 =~ ^(0[xX][[:xdigit:]]+|[0-9]+)$ ]] || fail 'Invalid kernel load address'
+    address=$(($3))
+    [[ $address -gt 0 && $address -lt 4294967296 ]] || fail 'Load address must fit in 32 bits'
+    need_file "$input"
+    [[ $input != "$output" ]] || fail 'Input and output must be different files'
+    for name in SRK_TABLE CSF_KEY IMG_KEY; do
+        [[ -n ${!name:-} ]] || fail "Set $name"
+        need_file "${!name}"
+        [[ ${!name} != *'"'* && ${!name} != *$'\n'* ]] || fail "Unsupported character in $name path"
+    done
+    [[ $output != *'"'* && $output != *$'\n'* ]] || fail 'Unsupported character in output path'
+    size=$(stat -c %s "$input")
+    offset=$(( (size + 4095) & ~4095 ))
+    [[ $((address + offset + 8192)) -lt 4294967296 ]] || fail 'Signed image exceeds the 32-bit address space'
+    install -d "$(dirname "$output")"
+    work=$(mktemp -d "$(dirname "$output")/.hab-kernel.XXXXXXXX")
+    trap 'rm -rf "$work"' EXIT
+    cp "$input" "$work/data.bin"
+    truncate -s "$offset" "$work/data.bin"
+    {
+        le32 $((0x412000d1))
+        le32 "$address"
+        le32 0
+        le32 0
+        le32 0
+        le32 "$((address + offset))"
+        le32 "$((address + offset + 32))"
+        le32 0
+    } >> "$work/data.bin"
+    # The IVT is part of the authenticated data, matching binman's FIT flow.
+    cat > "$work/csf.txt" <<CSF
+[Header]
+Version = 4.3
+Hash Algorithm = sha256
+Engine = CAAM
+Engine Configuration = 0
+Certificate Format = X509
+Signature Format = CMS
+
+[Install SRK]
+File = "$SRK_TABLE"
+Source index = 0
+
+[Install CSFK]
+File = "$CSF_KEY"
+
+[Authenticate CSF]
+
+[Install Key]
+Verification index = 0
+Target Index = 2
+File = "$IMG_KEY"
+
+[Authenticate Data]
+Verification index = 2
+Blocks = $(printf '0x%x 0 0x%x' "$address" "$((offset + 32))") "$output.data"
+CSF
+    install -m 0644 "$work/data.bin" "$output.data"
+    "${CST:-cst}" -i "$work/csf.txt" -o "$work/csf.bin"
+    [[ -s $work/csf.bin ]] || fail 'CST produced no signature'
+    [[ $(stat -c %s "$work/csf.bin") -le 8160 ]] || fail 'CST signature exceeds the reserved CSF area'
+    cat "$work/data.bin" "$work/csf.bin" > "$work/signed.bin"
+    truncate -s "$((offset + 8192))" "$work/signed.bin"
+    install -m 0644 "$work/signed.bin" "$output"
+    install -m 0644 "$work/csf.txt" "$output.csf.txt"
+    install -m 0644 "$work/csf.bin" "$output.csf.bin"
+    printf 'hab_auth_img 0x%x 0x%x 0x%x\n' "$address" "$((offset + 8192))" "$offset" \
+        > "$(dirname "$output")/hab_auth_img.cmd"
+    ;;
+fuses)
+    [[ $# == 2 ]] || fail 'Usage: compulab-hab fuses KEY_DIRECTORY OUTPUT_DIRECTORY'
+    key_dir=$(realpath "$1")
+    output=$(realpath -m "$2")
+    bits=${HAB_KEY_BITS:-2048}
+    [[ $bits == 2048 || $bits == 4096 ]] || fail 'HAB_KEY_BITS must be 2048 or 4096'
+    table=${SRK_TABLE:-$key_dir/crts/SRK_1_2_3_4_table.bin}
+    need_file "$table"
+    certs=()
+    for index in 1 2 3 4; do
+        cert="$key_dir/crts/SRK${index}_sha256_${bits}_65537_v3_ca_crt.pem"
+        need_file "$cert"
+        certs+=("$cert")
+    done
+    install -d "$output"
+    work=$(mktemp -d "$output/.hab-fuses.XXXXXXXX")
+    trap 'rm -rf "$work"' EXIT
+    cert_list=$(IFS=,; echo "${certs[*]}")
+    "${SRKTOOL:-srktool}" -h 4 -d sha256 -c "$cert_list" \
+        -t "$work/table.bin" -e "$work/fuse.bin"
+    cmp -s "$table" "$work/table.bin" || fail 'SRK certificates do not match the signing SRK table'
+    [[ $(stat -c %s "$work/fuse.bin") == 32 ]] || fail 'Expected a 32-byte SRK hash'
+    install -m 0644 "$work/table.bin" "$output/SRK_1_2_3_4_table.bin"
+    install -m 0644 "$work/fuse.bin" "$output/SRK_1_2_3_4_fuse.bin"
+    # i.MX8MP SRK_HASH occupies bank 6, words 0..7. Text only; never execute.
+    {
+        echo '# i.MX8MP SRK_HASH values; review before programming.'
+        index=0
+        while read -r value; do
+            printf 'fuse prog 6 %d 0x%s\n' "$index" "$value"
+            index=$((index + 1))
+        done < <(od --endian=little -An -v -tx4 -w4 "$work/fuse.bin" | tr -d ' ')
+    } > "$output/fuse.out"
+    ;;
+*)
+    echo 'Usage: compulab-hab kernel INPUT OUTPUT LOAD_ADDRESS'
+    echo '       compulab-hab fuses KEY_DIRECTORY OUTPUT_DIRECTORY'
+    [[ $command == help || $command == --help ]]
+    ;;
+esac
