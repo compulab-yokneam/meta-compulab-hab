@@ -19,6 +19,7 @@ do_compile[file-checksums] += "${COMPULAB_HAB_SRK_CERT_CHECKSUMS}"
 do_compile() {
     [ "${COMPULAB_HAB_ENABLE}" = "1" ] || bbfatal "Set COMPULAB_HAB_ENABLE = 1 to build signed artifacts"
     compulab_hab_setup
+    install -m 0644 "${DEPLOY_DIR_IMAGE}/flash.bin.signed" "${B}/flash.bin.signed"
     export SRKTOOL="${COMPULAB_HAB_SRKTOOL}"
     export HAB_KEY_BITS="${COMPULAB_HAB_KEY_BITS}"
     bash "${S}/compulab-hab" kernel "${COMPULAB_HAB_KERNEL_IMAGE}" "${B}/Image.signed" "${COMPULAB_HAB_KERNEL_ADDRESS}"
@@ -40,6 +41,8 @@ do_install() {
     install -m 0755 "${S}/compulab-hab" "${D}${bindir}/compulab-hab"
     install -m 0644 "${B}/Image.signed" "${D}/boot/Image.signed"
     install -m 0644 "${B}/hab_auth_img.cmd" "${D}/boot/hab_auth_img.cmd"
+    install -m 0644 "${B}/flash.bin.signed" "${D}/boot/flash.bin.signed"
+    install -m 0644 "${B}/fuses/fuse.out" "${D}/boot/fuse.out"
 }
-FILES:${PN} += "/boot/Image.signed /boot/hab_auth_img.cmd"
+FILES:${PN} += "/boot/Image.signed /boot/hab_auth_img.cmd /boot/flash.bin.signed /boot/fuse.out"
 RDEPENDS:${PN} += "bash coreutils imx-cst"

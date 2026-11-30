@@ -204,8 +204,10 @@ Optionally install the shell helper and signed kernel into an image:
 IMAGE_INSTALL:append = " cst-tools"
 ```
 
-The package installs `/usr/bin/compulab-hab`, `/boot/Image.signed` and
-`/boot/hab_auth_img.cmd`; it contains no signing keys.
+The package installs `/usr/bin/compulab-hab`, `/boot/Image.signed`,
+`/boot/hab_auth_img.cmd`, `/boot/flash.bin.signed`, and `/boot/fuse.out`;
+it contains no signing keys. `fuse.out` is installed as a text file and is
+not executed.
 
 ## Standalone shell helper
 
