@@ -91,8 +91,10 @@ COMPULAB_HAB_CST = "${TOPDIR}/cst-4.0.1/linux64/bin/cst"
 COMPULAB_HAB_SRKTOOL = "${TOPDIR}/cst-4.0.1/linux64/bin/srktool"
 ```
 
-Without these overrides, the signing class uses `imx-cst-native` from
-meta-oe.
+Without these overrides, the signing class uses `imx-cst-native`. This layer
+provides a CST 4.0.1 recipe for that signer, with target, native, and SDK
+variants. It installs `cst`, `srktool`, and `csf_parser`, matching the existing
+meta-oe package command names.
 
 The key directory and CST executable paths must not contain spaces, quotes
 or newlines. Signing keys stay on the build host; they are not fetched into
