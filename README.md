@@ -7,19 +7,58 @@ signing and SRK fuse-value export.
 
 ## Enable Wrynose signing
 
-Add the layer from your initialized build directory:
+From an initialized build environment, run:
 
 ```sh
-bitbake-layers add-layer ../sources/meta-compulab-hab
+bash ../sources/meta-compulab-hab/scripts/setup-hab.sh --build-dir "$BUILDDIR"
 ```
 
-The layer depends on `meta-oe` and `meta-bsp-imx8mp`. Signing is opt-in.
-Add the following to `conf/local.conf`:
+The setup command runs without terminal input. It:
+
+- Downloads the specified NXP CST 4.0.1 archive from the CompuLab
+  `cst-tools` repository, checks its pinned SHA-256, and installs it at
+  `${BUILDDIR}/cst-4.0.1`.
+- Creates `${BUILDDIR}/hab-identity` when it does not already exist, using
+  NXP's HABv4 PKI generator in command-line mode. The default is four RSA
+  2048-bit SRK CA certificates, their CSF/image signing certificates, and a
+  ten-year certificate lifetime. `--key-bits 4096` selects RSA 4096 instead.
+- Generates a random private-key passphrase and stores it in
+  `hab-identity/keys/key_pass.txt` with owner-only access. No password entry
+  is needed during generation or signing.
+- Generates the public SRK table and 32-byte fuse hash, and validates the
+  certificates, signing keys, and table before changing build configuration.
+- Adds this layer to `conf/bblayers.conf` and configures HAB signing,
+  external NXP CST/srktool paths, and U-Boot 2026.04 in `conf/local.conf`.
+  Original configuration files are backed up with a `.before-hab` suffix.
+
+Repeated runs reuse the existing default identity and update the same marked
+configuration blocks. An incomplete or inconsistent identity causes an error;
+it is never silently replaced. Keys remain separate from the CST installation
+and recipe work/deploy directories. Preserve the identity directory, including
+its passphrase file, for subsequent builds with the same signing identity.
+
+To use an existing identity instead of generating keys, supply its directory:
+
+```sh
+bash ../sources/meta-compulab-hab/scripts/setup-hab.sh \
+    --build-dir "$BUILDDIR" --identity /absolute/path/to/cst-identity
+```
+
+This detects RSA 2048/4096 from the signing certificate filenames, validates
+the identity, and configures it without modifying its keys or passphrase.
+No input prompts are used in either mode. The setup command uses Bash,
+OpenSSL, curl, GNU tar/coreutils, awk, grep, and `flock`, plus the libraries
+required by the supplied Linux x86-64 CST binaries.
+It does not require Python; the optional integration tests use Python 3.
+The layer depends on `meta-oe` and `meta-bsp-imx8mp`.
+
+The generated configuration uses these settings (tool paths are shown below):
 
 ```bitbake
 COMPULAB_HAB_ENABLE = "1"
-COMPULAB_HAB_KEY_DIR = "/absolute/path/to/cst-identity"
+COMPULAB_HAB_KEY_DIR = "${TOPDIR}/hab-identity"
 COMPULAB_HAB_KEY_BITS = "2048"
+PREFERRED_VERSION_u-boot-compulab = "2026.04"
 ```
 
 Use an existing HABv4 identity, with matching files arranged as follows:
@@ -45,13 +84,15 @@ corresponding filenames. Preserve CST's `crts/` and `keys/` layout so CST can
 locate the private keys associated with the certificates. The current
 binman template selects the first SRK (source index 0).
 
-The default signer is `imx-cst-native` from meta-oe. To use an installed NXP
-CST package instead:
+The setup command selects the downloaded NXP CST package explicitly:
 
 ```bitbake
-COMPULAB_HAB_CST = "/absolute/path/to/cst-4.0.1/linux64/bin/cst"
-COMPULAB_HAB_SRKTOOL = "/absolute/path/to/cst-4.0.1/linux64/bin/srktool"
+COMPULAB_HAB_CST = "${TOPDIR}/cst-4.0.1/linux64/bin/cst"
+COMPULAB_HAB_SRKTOOL = "${TOPDIR}/cst-4.0.1/linux64/bin/srktool"
 ```
+
+Without these overrides, the signing class uses `imx-cst-native` from
+meta-oe.
 
 The key directory and CST executable paths must not contain spaces, quotes
 or newlines. Signing keys stay on the build host; they are not fetched into
@@ -195,8 +236,14 @@ From this layer's directory:
 ```sh
 ./tests/test-hab.sh
 ./tests/test-layer-config.py
+./tests/test-setup-hab.py "$BUILDDIR/cst-4.0.1"
 ./tests/test-spl-hab.py /path/to/unpatched/u-boot-compulab-2026.04
 ```
+
+The setup integration test uses the deployed NXP CST archive and tools to
+check unattended key generation, identity reuse, configuration idempotence,
+invalid-identity rejection and real signing with encrypted keys. Its temporary
+identity is removed after testing.
 
 The shell tests check signed-image layout and reject missing signing inputs,
 failed/empty/oversized CST results and mismatched SRK tables. The SPL test
