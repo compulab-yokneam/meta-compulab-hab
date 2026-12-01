@@ -3,7 +3,7 @@
 # Exercise binary layout and failure handling without real signing keys.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.."; pwd)
-helper="$root/recipes-hab/cst/files/compulab-hab"
+helper="$root/recipes-hab/compulab-hab-artifacts/files/compulab-hab"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/identity/crts" "$work/bin"

@@ -91,7 +91,7 @@ with tempfile.TemporaryDirectory(prefix="hab-setup-test.") as directory:
                SRK_TABLE=str(table),
                CSF_KEY=str(external / "crts/CSF1_1_sha256_2048_65537_v3_usr_crt.pem"),
                IMG_KEY=str(external / "crts/IMG1_1_sha256_2048_65537_v3_usr_crt.pem"))
-    subprocess.run([str(layer / "recipes-hab/cst/files/compulab-hab"), "kernel",
+    subprocess.run([str(layer / "recipes-hab/compulab-hab-artifacts/files/compulab-hab"), "kernel",
                     str(image), str(output), "0x40400000"], env=env,
                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True)
     assert output.stat().st_size == 12288

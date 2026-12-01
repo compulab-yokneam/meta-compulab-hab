@@ -152,7 +152,7 @@ files under `compulab-bootloader/mfg/<machine>/`.
 ## Kernel signing and SRK fuse values
 
 ```sh
-bitbake cst-tools
+bitbake compulab-hab-artifacts
 ```
 
 This builds the signed bootloader and kernel dependencies, signs the raw
@@ -203,7 +203,7 @@ initramfs. UEFI/GRUB signing is outside the scope of this integration.
 Optionally install the shell helper and signed kernel into an image:
 
 ```bitbake
-IMAGE_INSTALL:append = " cst-tools"
+IMAGE_INSTALL:append = " compulab-hab-artifacts"
 ```
 
 The package installs `/usr/bin/compulab-hab`, `/boot/Image.signed`,
@@ -214,7 +214,7 @@ not executed.
 ## Standalone shell helper
 
 The helper is at
-`recipes-hab/cst/files/compulab-hab`. It uses Bash, coreutils, CST
+`recipes-hab/compulab-hab-artifacts/files/compulab-hab`. It uses Bash, coreutils, CST
 and srktool. To use the same signing identity outside BitBake:
 
 ```sh
@@ -224,8 +224,8 @@ export CSF_KEY="$CST_DIR/crts/CSF1_1_sha256_2048_65537_v3_usr_crt.pem"
 export IMG_KEY="$CST_DIR/crts/IMG1_1_sha256_2048_65537_v3_usr_crt.pem"
 export PATH="/absolute/path/to/cst/linux64/bin:$PATH"
 
-./recipes-hab/cst/files/compulab-hab kernel Image Image.signed 0x40400000
-./recipes-hab/cst/files/compulab-hab fuses "$CST_DIR" ./fuses
+./recipes-hab/compulab-hab-artifacts/files/compulab-hab kernel Image Image.signed 0x40400000
+./recipes-hab/compulab-hab-artifacts/files/compulab-hab fuses "$CST_DIR" ./fuses
 ```
 
 Set `HAB_KEY_BITS=4096` when exporting fuse values for a 4096-bit identity.

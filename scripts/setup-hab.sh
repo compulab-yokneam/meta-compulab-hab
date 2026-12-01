@@ -253,4 +253,4 @@ EOF
 } > "$work/local.body"
 update_config "$build/conf/local.conf" "$work/local.body"
 printf 'Configured noninteractive HABv4 signing in %s\n' "$build"
-printf 'Build signed bootloader, kernel and public fuse values with: bitbake cst-tools\n'
+printf 'Build signed bootloader, kernel and public fuse values with: bitbake compulab-hab-artifacts\n'
