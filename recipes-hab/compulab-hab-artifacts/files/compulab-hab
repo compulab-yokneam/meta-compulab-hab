@@ -32,7 +32,18 @@ kernel)
     done
     [[ $output != *'"'* && $output != *$'\n'* ]] || fail 'Unsupported character in output path'
     size=$(stat -c %s "$input")
-    offset=$(( (size + 4095) & ~4095 ))
+    [[ $size -ge 64 ]] || fail 'Input is not an uncompressed ARM64 Image'
+    magic=$(od --endian=little -An -tx4 -j56 -N4 "$input" | tr -d ' \n')
+    [[ $magic == 644d5241 ]] || fail 'Input is not an uncompressed ARM64 Image'
+    # booti authenticates at ALIGN(header.image_size, 4K), not at the file
+    # length. The header includes runtime space such as BSS absent from Image.
+    image_size_hex=$(od --endian=little -An -tx8 -j16 -N8 "$input" | tr -d ' \n')
+    [[ $image_size_hex == 00000000???????? ]] || fail 'ARM64 Image size exceeds the HABv4 32-bit range'
+    image_size=$((16#$image_size_hex))
+    # Match booti_setup's fallback for old Images without an image_size.
+    [[ $image_size -ne 0 ]] || image_size=$((16 * 1024 * 1024))
+    offset=$(( (image_size + 4095) & ~4095 ))
+    [[ $size -le $offset ]] || fail 'Image file extends beyond the IVT offset expected by booti'
     [[ $((address + offset + 8192)) -lt 4294967296 ]] || fail 'Signed image exceeds the 32-bit address space'
     install -d "$(dirname "$output")"
     work=$(mktemp -d "$(dirname "$output")/.hab-kernel.XXXXXXXX")

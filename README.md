@@ -184,6 +184,14 @@ kernel elsewhere:
 COMPULAB_HAB_KERNEL_ADDRESS = "0x40400000"
 ```
 
+The helper accepts an uncompressed ARM64 `Image` and places the IVT at the
+4 KiB aligned `image_size` from its header, matching U-Boot's `booti`
+authentication path. This runtime size can exceed the file length because
+it includes BSS. The gap is zero padded before signing; the Image header
+is preserved. Old Images with a zero size use `booti`'s 16 MiB fallback.
+Regenerate older `Image.signed` files made using only the file length as
+the IVT offset before using automatic authentication in `booti`.
+
 Load `Image.signed` at that address, run the command shown in
 `hab_auth_img.cmd`, and boot only if authentication succeeds. For example,
 with the DTB already loaded at `${fdt_addr_r}`:

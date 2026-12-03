@@ -85,7 +85,10 @@ with tempfile.TemporaryDirectory(prefix="hab-setup-test.") as directory:
 
     # Exercise real CST signing, including encrypted-key password discovery.
     image = root / "test-Image"
-    image.write_bytes(b"HAB setup test input\n")
+    header = bytearray(64)
+    header[16:24] = (0x8000).to_bytes(8, "little")
+    header[56:60] = b"ARM\x64"
+    image.write_bytes(header + b"HAB setup test input\n")
     output = root / "test-Image.signed"
     env = dict(os.environ, CST=str(cst / "linux64/bin/cst"),
                SRK_TABLE=str(table),
@@ -94,7 +97,10 @@ with tempfile.TemporaryDirectory(prefix="hab-setup-test.") as directory:
     subprocess.run([str(layer / "recipes-hab/compulab-hab-artifacts/files/compulab-hab"), "kernel",
                     str(image), str(output), "0x40400000"], env=env,
                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True)
-    assert output.stat().st_size == 12288
+    assert output.stat().st_size == 0xa000
+    with output.open("rb") as signed:
+        signed.seek(0x8000)
+        assert signed.read(4) == bytes.fromhex("d1002041")
     assert output.with_suffix(".signed.csf.bin").stat().st_size > 0
 
 print("Real CST setup checks passed: generation, identity reuse, failure handling and signing")
