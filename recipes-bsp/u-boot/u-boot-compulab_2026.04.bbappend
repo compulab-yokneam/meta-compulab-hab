@@ -13,19 +13,10 @@ do_compile:append () {
             for hab_type in ${UBOOT_CONFIG}; do
                 hab_build="${B}/$hab_config-$hab_type"
                 [ -d "$hab_build" ] || continue
-                compulab_hab_check_binman "$hab_build"
+                bash "${COMPULAB_HAB_TOOL}" check-bootloader "$hab_build"
             done
         done
     fi
-}
-
-compulab_hab_check_binman() {
-    hab_build="$1"
-    grep -qx 'CONFIG_IMX_HAB=y' "$hab_build/.config" || bbfatal "HAB is disabled in $hab_build"
-    for hab_stage in 0 1; do
-        [ -s "$hab_build/nxp.csf-output-blob.section.nxp-imx8mcst@$hab_stage" ] || \
-            bbfatal "Binman did not produce the stage $hab_stage CST signature in $hab_build"
-    done
 }
 
 do_deploy:append () {
@@ -37,5 +28,6 @@ do_deploy:append () {
         done
         install -m 0644 "${KCONFIG_CONFIG_ROOTDIR}/u-boot-spl-mkimage.signed.bin" "${DEPLOYDIR}/hab/binman/"
         install -m 0644 "${KCONFIG_CONFIG_ROOTDIR}/u-boot-fit.signed.bin" "${DEPLOYDIR}/hab/binman/"
+        bash "${COMPULAB_HAB_TOOL}" export-layout "${KCONFIG_CONFIG_ROOTDIR}" "${DEPLOYDIR}/hab/layout"
     fi
 }

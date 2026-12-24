@@ -1,267 +1,190 @@
 # meta-compulab-hab
 
 HABv4 signing for CompuLab i.MX8MP boards using Wrynose and
-`u-boot-compulab` 2026.04. SPL and the embedded FIT are signed by U-Boot's
-binman implementation. Shell tasks provide the Yocto integration, kernel
-signing and SRK fuse-value export.
+`u-boot-compulab` 2026.04. Signing scripts and identity management live in
+the standalone Bash interface in CompuLab `cst-tools`. This layer supplies
+recipe dependencies, configuration and deployment automation.
 
-## Enable Wrynose signing
+## Enable signing
 
-From an initialized build environment, run:
+From an initialized build environment:
 
-```sh
-bash ../sources/meta-compulab-hab/scripts/setup-hab.sh --build-dir "$BUILDDIR"
-```
-
-The setup command runs without terminal input. It:
-
-- Downloads the specified NXP CST 4.0.1 archive from the CompuLab
-  `cst-tools` repository, checks its pinned SHA-256, and installs it at
-  `${BUILDDIR}/cst-4.0.1`.
-- Creates `${BUILDDIR}/hab-identity` when it does not already exist, using
-  NXP's HABv4 PKI generator in command-line mode. The default is four RSA
-  2048-bit SRK CA certificates, their CSF/image signing certificates, and a
-  ten-year certificate lifetime. `--key-bits 4096` selects RSA 4096 instead.
-- Generates a random private-key passphrase and stores it in
-  `hab-identity/keys/key_pass.txt` with owner-only access. No password entry
-  is needed during generation or signing.
-- Generates the public SRK table and 32-byte fuse hash, and validates the
-  certificates, signing keys, and table before changing build configuration.
-- Adds this layer to `conf/bblayers.conf` and configures HAB signing,
-  external NXP CST/srktool paths, and U-Boot 2026.04 in `conf/local.conf`.
-  Original configuration files are backed up with a `.before-hab` suffix.
-
-Repeated runs reuse the existing default identity and update the same marked
-configuration blocks. An incomplete or inconsistent identity causes an error;
-it is never silently replaced. Keys remain separate from the CST installation
-and recipe work/deploy directories. Preserve the identity directory, including
-its passphrase file, for subsequent builds with the same signing identity.
-
-To use an existing identity instead of generating keys, supply its directory:
-
-```sh
+```bash
 bash ../sources/meta-compulab-hab/scripts/setup-hab.sh \
-    --build-dir "$BUILDDIR" --identity /absolute/path/to/cst-identity
+    --build-dir "$BUILDDIR" --tools /absolute/path/to/cst-tools
 ```
 
-This detects RSA 2048/4096 from the signing certificate filenames, validates
-the identity, and configures it without modifying its keys or passphrase.
-No input prompts are used in either mode. The setup command uses Bash,
-OpenSSL, curl, GNU tar/coreutils, awk, grep, and `flock`, plus the libraries
-required by the supplied Linux x86-64 CST binaries.
-It does not require Python; the optional integration tests use Python 3.
-The layer depends on `meta-oe` and `meta-bsp-imx8mp`.
+The wrapper invokes `compulab-hab setup`, then updates `conf/bblayers.conf`
+and `conf/local.conf` in marked blocks, backing up originals as `.before-hab`.
+Without `--tools`, it searches `CST_TOOLS_SOURCE`, `COMPULAB_HAB_TOOL`,
+`$BUILDDIR/workspace/sources/cst-tools`, then PATH.
 
-The generated configuration uses these settings (tool paths are shown below):
+The standalone setup runs without terminal input. It verifies the pinned
+NXP CST 4.0.1 archive, installs it at `$BUILDDIR/cst-4.0.1`, and generates
+`$BUILDDIR/hab-identity` only when absent. New identities use four RSA 2048-bit
+SRK CA certificates, CSF/image certificates, a ten-year lifetime and encrypted
+private keys. Use `--key-bits 4096` for RSA 4096. The random password is stored
+privately in `hab-identity/keys/key_pass.txt`. Back up the complete identity.
+Repeated setup validates and reuses it. Inconsistent identities fail without
+replacing keys or changing build configuration.
+
+To use an existing identity, append `--identity /absolute/path/to/identity`.
+This detects the RSA size, validates certificates, signing keys and SRK table,
+and never modifies identity contents. Keep CST's sibling `crts/` and `keys/`
+layout. See the cst-tools README for exact filenames and offline setup.
+Host setup uses Bash, OpenSSL, curl, GNU tar/coreutils, awk, grep and flock,
+plus the libraries needed by the supplied Linux x86-64 CST binaries.
+
+Generated settings:
 
 ```bitbake
 COMPULAB_HAB_ENABLE = "1"
 COMPULAB_HAB_KEY_DIR = "${TOPDIR}/hab-identity"
 COMPULAB_HAB_KEY_BITS = "2048"
+COMPULAB_HAB_CST = "${TOPDIR}/cst-4.0.1/linux64/bin/cst"
+COMPULAB_HAB_SRKTOOL = "${TOPDIR}/cst-4.0.1/linux64/bin/srktool"
 PREFERRED_VERSION_u-boot-compulab = "2026.04"
 ```
 
-Use an existing HABv4 identity, with matching files arranged as follows:
+Without CST path overrides, the signing class uses executables staged through
+`cst-tools-native` and its `imx-cst-native` dependency. The layer provides
+target, native and SDK variants of the Bash scripts and NXP CST 4.0.1.
+The layer depends on `meta-oe` and `meta-bsp-imx8mp`.
 
-```text
-cst-identity/
-  crts/
-    SRK_1_2_3_4_table.bin
-    SRK1_sha256_2048_65537_v3_ca_crt.pem
-    SRK2_sha256_2048_65537_v3_ca_crt.pem
-    SRK3_sha256_2048_65537_v3_ca_crt.pem
-    SRK4_sha256_2048_65537_v3_ca_crt.pem
-    CSF1_1_sha256_2048_65537_v3_usr_crt.pem
-    IMG1_1_sha256_2048_65537_v3_usr_crt.pem
-  keys/
-    CSF1_1_sha256_2048_65537_v3_usr_key.pem
-    IMG1_1_sha256_2048_65537_v3_usr_key.pem
-    key_pass.txt
-```
-
-For a 4096-bit identity, set `COMPULAB_HAB_KEY_BITS = "4096"` and use the
-corresponding filenames. Preserve CST's `crts/` and `keys/` layout so CST can
-locate the private keys associated with the certificates. The current
-binman template selects the first SRK (source index 0).
-
-The setup command selects the downloaded NXP CST package explicitly:
+The `cst-tools` recipe fetches branch `cst-4.0.1-2026.04`. The new scripts must
+be published there before a fresh remote build. For local development, add:
 
 ```bitbake
-COMPULAB_HAB_CST = "${TOPDIR}/cst-4.0.1/linux64/bin/cst"
-COMPULAB_HAB_SRKTOOL = "${TOPDIR}/cst-4.0.1/linux64/bin/srktool"
+INHERIT += "externalsrc"
+EXTERNALSRC:pn-cst-tools = "/absolute/path/to/cst-tools"
+EXTERNALSRC:pn-cst-tools-native = "/absolute/path/to/cst-tools"
+EXTERNALSRC:pn-nativesdk-cst-tools = "/absolute/path/to/cst-tools"
 ```
 
-Without these overrides, the signing class uses `imx-cst-native`. This layer
-provides a CST 4.0.1 recipe for that signer, with target, native, and SDK
-variants. It installs `cst`, `srktool`, and `csf_parser`, matching the existing
-meta-oe package command names.
+For reproducible releases, pin `SRCREV:pn-cst-tools`,
+`SRCREV:pn-cst-tools-native` and `SRCREV:pn-nativesdk-cst-tools` to the
+published commit containing the scripts. Passing `--tools` to setup selects
+only the host setup tool; it does not change recipe source selection.
 
-The key directory and CST executable paths must not contain spaces, quotes
-or newlines. Signing keys stay on the build host; they are not fetched into
-recipe sources, copied into deploy artifacts, or installed in target packages.
-The external signing inputs contribute to task checksums. When replacing an
-externally installed CST executable, force a rebuild of the signing recipes.
+Signing paths must not contain whitespace, quotes or shell metacharacters.
+Keys remain on the build host, outside recipe sources, work, deployment and
+target packages. External signing inputs contribute to task checksums. Force
+signing tasks to rebuild when replacing an externally installed CST binary.
+The first SRK (source index 0) is selected.
 
-## Build the signed bootloader
+## Bootloader
 
-```sh
+```bash
 bitbake u-boot-compulab
 ```
 
-The selected machine's standard `/boot/flash.bin`, deployed `flash.bin`,
-`imx-boot` alias and UUU-tagged boot container now contain the signed SPL
-and signed FIT. `flash.bin.signed` is also deployed as an explicit signing
-artifact. The initial environment remains generated and packaged by the
-standard U-Boot recipe.
-
-Under `tmp/deploy/images/${MACHINE}/`:
+U-Boot's binman signs SPL/DDR and its embedded FIT using CST. Standard
+`/boot/flash.bin`, deployed `flash.bin`, `imx-boot` and UUU-tagged outputs
+contain these signatures. The existing initial environment packaging remains.
+Additional outputs under `tmp/deploy/images/${MACHINE}/`:
 
 | Output | Contents |
 |---|---|
 | `flash.bin.signed` | Complete signed boot container |
 | `hab/binman/u-boot-spl-mkimage.signed.bin` | Signed SPL and DDR firmware |
-| `hab/binman/u-boot-fit.signed.bin` | Signed FIT containing U-Boot, DTB, ATF and included TEE |
-| `hab/binman/nxp.csf-config-txt.*` | Generated CST configurations |
-| `hab/binman/nxp.cst-input-data.*` | Exact data supplied to CST |
-| `hab/binman/nxp.csf-output-blob.*` | Generated CSF signatures |
+| `hab/binman/u-boot-fit.signed.bin` | Signed FIT with U-Boot, DTB, ATF and included TEE |
+| `hab/binman/nxp.csf-config-txt.*` | CST configurations |
+| `hab/binman/nxp.cst-input-data.*` | Exact authenticated data |
+| `hab/binman/nxp.csf-output-blob.*` | CSF signatures |
+| `hab/layout/` | Public stage data and offsets for standalone re-signing |
 
-Binman signs the FIT metadata and embedded payloads together. There is no
-separate `csf_fit_fdt.txt`, no external FIT offset adjustment and no manual
-signature insertion into `flash.bin`. Both CST outputs are checked after
-compilation so a missing signer cannot silently produce an unsigned image.
+Both signatures are checked after compilation. The CompuLab SPL patch loads
+the complete embedded FIT at `CONFIG_SPL_LOAD_FIT_ADDRESS`, validates its IVT
+pointers and calls HAB before extracting payloads. Authentication failure is
+fatal on closed devices. HAB retains its normal permissive behavior on open
+devices, so inspect `hab_status` during testing. Other targets retain their
+existing authentication path.
 
-The layer also supplies a CompuLab-specific SPL patch. It loads the embedded
-FIT at `CONFIG_SPL_LOAD_FIT_ADDRESS`, validates its IVT pointers and calls HAB
-before extracting any payload. This replaces the older external-FIT header
-hash/signature expectation for CompuLab i.MX8MP targets only. Invalid IVT pointers are rejected before loading payloads. Authentication
-failure is fatal on closed devices. NXP's HAB API preserves its normal
-permissive behavior on open devices, so inspect `hab_status` when testing
-on an open device. Other targets retain their existing authentication path.
+`bitbake compulab-bootloader` signs all selected
+`COMPULAB_BOOTLOADER_MACHINES`, including `flash.bin-with-env`. Compressed
+and manufacturing names are retained; each machine gets a signed container,
+CST sidecars and `hab/layout/` under `compulab-bootloader/mfg/<machine>/`.
 
-For the optional family firmware bundle:
+## Kernel, Linux FIT and public fuse values
 
-```sh
-bitbake compulab-bootloader
-```
-
-All selected `COMPULAB_BOOTLOADER_MACHINES` are signed, including each
-`flash.bin-with-env` container. Existing compressed and manufacturing output
-names are retained. Each machine also gets `flash.bin.signed` and CST input
-files under `compulab-bootloader/mfg/<machine>/`.
-
-## Kernel signing and SRK fuse values
-
-```sh
+```bash
 bitbake compulab-hab-artifacts
 ```
 
-This builds the signed bootloader and kernel dependencies, signs the raw
-ARM64 kernel Image and exports the matching SRK hash. It does not regenerate
-keys. The generated SRK table is checked against the configured signing table
-before fuse values are exported.
-
-Additional deployment outputs:
+This builds the bootloader/kernel dependencies, signs an uncompressed ARM64
+`Image`, and exports SRK values after checking the certificates against the
+configured table. It does not regenerate keys. Additional deployment outputs:
 
 | Output | Contents |
 |---|---|
-| `Image.signed` | Padded kernel, IVT and CSF |
-| `Image.signed.data` | Kernel signing input, including IVT |
-| `Image.signed.csf.txt` | Kernel CST configuration |
-| `Image.signed.csf.bin` | Kernel CSF signature |
-| `hab_auth_img.cmd` | Authentication command with address, size and IVT offset |
-| `SRK_1_2_3_4_table.bin` | Checked public SRK table |
-| `SRK_1_2_3_4_fuse.bin` | 32-byte SRK table hash |
-| `fuse.out` | Text showing i.MX8MP SRK_HASH fuse-programming commands |
+| `Image.signed` | Kernel, zero padding, IVT and CSF |
+| `Image.signed.data` | Authenticated data including IVT |
+| `Image.signed.csf.txt`, `Image.signed.csf.bin` | CST configuration and signature |
+| `hab_auth_img.cmd` | Authentication address, size and IVT offset |
+| `SRK_1_2_3_4_table.bin`, `SRK_1_2_3_4_fuse.bin` | Checked public SRK table and 32-byte hash |
+| `fuse.out` | Text with i.MX8MP SRK_HASH programming commands |
 
-No fuse commands are executed by the layer or helper. `fuse.out` describes
-SRK_HASH only; it does not close the device.
+The default kernel address is `COMPULAB_HAB_KERNEL_ADDRESS = "0x40400000"`.
+The IVT is placed after the 4 KiB aligned runtime `image_size` from the Image
+header, including zero padding for BSS. Old Images with zero size use the
+U-Boot 16 MiB fallback. The header is preserved.
+Load `Image.signed` at the configured address, run the command in
+`hab_auth_img.cmd`, and run `booti` only if authentication succeeds. A raw
+Image signature does not cover a separately loaded DTB, overlays or initramfs.
 
-The kernel load address defaults to `0x40400000`, matching the common
-CompuLab defconfig. Override it before signing if your boot flow loads the
-kernel elsewhere:
+When `COMPULAB_FITIMAGE = "1"`, the recipe also depends on
+`linux-yocto-fitimage:do_deploy` and signs the resulting `fitImage`.
+Alternatively set `COMPULAB_HAB_FIT_IMAGE` to an existing embedded-data FIT
+and arrange its producer dependency as needed. The default FIT load address
+is `COMPULAB_HAB_FIT_ADDRESS = "0x48000000"`.
+Outputs are `fitImage.signed`, its `.data`, `.csf.txt`, `.csf.bin` sidecars,
+and `hab_auth_fit.cmd`.
 
-```bitbake
-COMPULAB_HAB_KERNEL_ADDRESS = "0x40400000"
+FIT signing wraps the entire embedded-data FIT in HABv4 IVT/CSF authentication.
+External-data FITs (`mkimage -E`) are rejected. This is distinct from FIT
+signature-node verification. Load the signed FIT at the signing address,
+authenticate with the generated command, and call `bootm` only on success.
+The existing board boot script is not changed automatically.
+
+Optionally add `compulab-hab-artifacts` to `IMAGE_INSTALL`. It installs the
+signed bootloader, kernel, command files and `fuse.out` under `/boot`, plus
+the signed FIT when enabled. Its `cst-tools` dependency provides
+`/usr/bin/compulab-hab`. Neither package contains keys. No command programs
+fuses or closes a device; `fuse.out` is only a text file. UEFI/GRUB signing
+is outside this integration.
+
+## Standalone Bash use
+
+From the cst-tools checkout, without BitBake:
+
+```bash
+identity=/absolute/path/to/signing/hab-identity
+./compulab-hab --identity "$identity" kernel Image Image.signed 0x40400000
+./compulab-hab --identity "$identity" fit fitImage fitImage.signed 0x48000000
+./compulab-hab --identity "$identity" flash flash.bin flash.bin.signed ./hab/layout
+./compulab-hab --identity "$identity" fuses "$identity" ./public-fuses
 ```
 
-The helper accepts an uncompressed ARM64 `Image` and places the IVT at the
-4 KiB aligned `image_size` from its header, matching U-Boot's `booti`
-authentication path. This runtime size can exceed the file length because
-it includes BSS. The gap is zero padded before signing; the Image header
-is preserved. Old Images with a zero size use `booti`'s 16 MiB fallback.
-Regenerate older `Image.signed` files made using only the file length as
-the IVT offset before using automatic authentication in `booti`.
-
-Load `Image.signed` at that address, run the command shown in
-`hab_auth_img.cmd`, and boot only if authentication succeeds. For example,
-with the DTB already loaded at `${fdt_addr_r}`:
-
-```text
-if load mmc ${mmcdev}:${mmcpart} 0x40400000 Image.signed; then
-    if hab_auth_img 0x40400000 ${filesize} <IVT-offset-from-hab_auth_img.cmd>; then
-        booti 0x40400000 - ${fdt_addr_r}
-    fi
-fi
-```
-
-The existing BSP boot command is not replaced automatically. The raw-kernel
-signature covers the kernel, not a separately loaded Linux DTB, overlays or
-initramfs. UEFI/GRUB signing is outside the scope of this integration.
-
-Optionally install the shell helper and signed kernel into an image:
-
-```bitbake
-IMAGE_INSTALL:append = " compulab-hab-artifacts"
-```
-
-The package installs `/usr/bin/compulab-hab`, `/boot/Image.signed`,
-`/boot/hab_auth_img.cmd`, `/boot/flash.bin.signed`, and `/boot/fuse.out`;
-it contains no signing keys. `fuse.out` is installed as a text file and is
-not executed.
-
-## Standalone shell helper
-
-The helper is at
-`recipes-hab/compulab-hab-artifacts/files/compulab-hab`. It uses Bash, coreutils, CST
-and srktool. To use the same signing identity outside BitBake:
-
-```sh
-export CST_DIR=/absolute/path/to/cst-identity
-export SRK_TABLE="$CST_DIR/crts/SRK_1_2_3_4_table.bin"
-export CSF_KEY="$CST_DIR/crts/CSF1_1_sha256_2048_65537_v3_usr_crt.pem"
-export IMG_KEY="$CST_DIR/crts/IMG1_1_sha256_2048_65537_v3_usr_crt.pem"
-export PATH="/absolute/path/to/cst/linux64/bin:$PATH"
-
-./recipes-hab/compulab-hab-artifacts/files/compulab-hab kernel Image Image.signed 0x40400000
-./recipes-hab/compulab-hab-artifacts/files/compulab-hab fuses "$CST_DIR" ./fuses
-```
-
-Set `HAB_KEY_BITS=4096` when exporting fuse values for a 4096-bit identity.
-CST configuration paths refer to the signing inputs at build time; keep
-`Image.signed.data` and update the configuration's path if re-signing it
-from another directory.
+The flash layout must come from the exact HAB-enabled binman build that
+produced the supplied container. The tool verifies the bytes and IVT pointers
+before replacing reserved CSF areas. To prepare and sign a bootloader build
+entirely outside Yocto, use the `prepare`, `check-bootloader` and
+`export-layout` commands documented in cst-tools. A plain non-HAB container
+must first be rebuilt with the required HAB layout.
 
 ## Host checks
 
-From this layer's directory:
-
-```sh
-./tests/test-hab.sh
+```bash
+CST_TOOLS_SOURCE=/absolute/path/to/cst-tools ./tests/test-hab.sh
 ./tests/test-layer-config.py
-./tests/test-setup-hab.py "$BUILDDIR/cst-4.0.1"
+CST_TOOLS_SOURCE=/absolute/path/to/cst-tools ./tests/test-setup-hab.py "$BUILDDIR/cst-4.0.1"
 ./tests/test-spl-hab.py /path/to/unpatched/u-boot-compulab-2026.04
 ```
 
-The setup integration test uses the deployed NXP CST archive and tools to
-check unattended key generation, identity reuse, configuration idempotence,
-invalid-identity rejection and real signing with encrypted keys. Its temporary
-identity is removed after testing.
-
-The shell tests check signed-image layout and reject missing signing inputs,
-failed/empty/oversized CST results and mismatched SRK tables. The SPL test
-compiles the patched production pre-load hook with a mocked HAB ROM API to
-check staging, size limits, IVT validation and reported authentication failure.
-The layer-configuration test uses a sibling `bitbake` checkout.
-
-Builds and host checks do not replace authentication and boot validation on
-the target board.
+The signing tests live with cst-tools. Its `tests/test-real-hab.sh` additionally
+exercises actual CST with a fresh temporary identity and optional real
+bootloader/Image/FIT inputs. The layer's setup test checks unattended
+identity generation/reuse and configuration idempotence. The SPL test checks
+the patched hook with a mocked HAB ROM API. Optional layer tests use Python;
+all production signing and setup scripts are Bash.
+Host checks do not replace HAB authentication and boot validation on a board.

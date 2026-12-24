@@ -22,10 +22,7 @@ compulab_compile_machine() {
         [ -s "${build_dir}/$output" ] || bbfatal "Missing $machine output: $output"
     done
     if [ "${COMPULAB_HAB_ENABLE}" = "1" ]; then
-        for hab_stage in 0 1; do
-            [ -s "$build_dir/nxp.csf-output-blob.section.nxp-imx8mcst@$hab_stage" ] || \
-                bbfatal "Missing $machine stage $hab_stage CST signature"
-        done
+        bash "${COMPULAB_HAB_TOOL}" check-bootloader "$build_dir"
     fi
 }
 
@@ -42,6 +39,8 @@ do_deploy:append () {
             for hab_file in "${B}/$machine"/nxp.csf-* "${B}/$machine"/nxp.cst-input-data.*; do
                 [ -f "$hab_file" ] && install -m 0644 "$hab_file" "${DEPLOYDIR}/${PN}/mfg/$machine/hab/"
             done
+            bash "${COMPULAB_HAB_TOOL}" export-layout "${B}/$machine" \
+                "${DEPLOYDIR}/${PN}/mfg/$machine/hab/layout"
         done
     fi
 }

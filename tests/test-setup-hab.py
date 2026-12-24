@@ -12,6 +12,7 @@ import sys
 import tempfile
 
 layer = Path(__file__).resolve().parents[1]
+tools = Path(os.environ.get("CST_TOOLS_SOURCE", str(layer / "../../build-iot-gate-imx8pv2/workspace/sources/cst-tools"))).resolve()
 cst = Path(sys.argv[1]).resolve()
 archive = cst.with_name("cst-4.0.1.tgz")
 assert cst.is_dir() and archive.is_file(), "Supply the deployed NXP CST directory"
@@ -19,7 +20,7 @@ assert cst.is_dir() and archive.is_file(), "Supply the deployed NXP CST director
 
 def setup(build, *args, ok=True):
     result = subprocess.run(["bash", str(layer / "scripts/setup-hab.sh"),
-                             "--build-dir", str(build), *map(str, args)],
+                             "--build-dir", str(build), "--tools", str(tools), *map(str, args)],
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE)
     assert (result.returncode == 0) == ok, result.stderr.decode()
@@ -94,7 +95,7 @@ with tempfile.TemporaryDirectory(prefix="hab-setup-test.") as directory:
                SRK_TABLE=str(table),
                CSF_KEY=str(external / "crts/CSF1_1_sha256_2048_65537_v3_usr_crt.pem"),
                IMG_KEY=str(external / "crts/IMG1_1_sha256_2048_65537_v3_usr_crt.pem"))
-    subprocess.run([str(layer / "recipes-hab/compulab-hab-artifacts/files/compulab-hab"), "kernel",
+    subprocess.run([str(tools / "compulab-hab"), "kernel",
                     str(image), str(output), "0x40400000"], env=env,
                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True)
     assert output.stat().st_size == 0xa000
