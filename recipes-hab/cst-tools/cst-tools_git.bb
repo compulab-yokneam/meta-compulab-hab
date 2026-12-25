@@ -6,7 +6,6 @@ CST_TOOLS_BRANCH ?= "cst-4.0.1-2026.04"
 SRC_URI = "git://github.com/compulab-yokneam/cst-tools;protocol=https;branch=${CST_TOOLS_BRANCH}"
 SRCREV = "${AUTOREV}"
 PV = "1.0+git"
-S = "${UNPACKDIR}/git"
 
 DEPENDS = "bash coreutils openssl dtc imx-cst"
 RDEPENDS:${PN} = "bash coreutils openssl-bin dtc imx-cst util-linux-flock tar gawk grep diffutils findutils curl"
