@@ -18,8 +18,8 @@ supported_path() {
     esac
 }
 update_config() {
-    local path=$1 body=$2 result="$work/config.new"
-    awk -v first="$BEGIN_MARKER" -v last="$END_MARKER" -v body="$body" '
+    local path=$1 body=$2 migrate_hab=${3:-0} result="$work/config.new"
+    awk -v first="$BEGIN_MARKER" -v last="$END_MARKER" -v body="$body" -v migrate_hab="$migrate_hab" '
         function insert( line) {
             print first
             while ((getline line < body) > 0) print line
@@ -34,7 +34,15 @@ update_config() {
             if (!inside) { bad = 1; exit 2 }
             inside = 0; next
         }
-        !inside { print }
+        !inside {
+            # The managed HAB include also enables the BSP FIT producer.
+            # Remove equivalent standalone includes to avoid duplicate parsing.
+            if (migrate_hab && $0 ~ /^[[:space:]]*(include|require)[[:space:]]+conf\/distro\/include\/compulab-(hab(-fitimage)?|fitimage)\.inc([[:space:]]*(#.*)?)?$/) {
+                if (index($0, "#")) print substr($0, index($0, "#"))
+                next
+            }
+            print
+        }
         END {
             if (bad || inside) exit 2
             if (!replaced) { print ""; insert() }
@@ -104,18 +112,15 @@ if grep -Fqx "$BEGIN_MARKER" "$layers" ||
     printf 'BBLAYERS += "%s"\n' "$layer" > "$work/layers.body"
     update_config "$layers" "$work/layers.body"
 fi
-key_dir=$identity
-[[ $identity != "$build/hab-identity" ]] || key_dir='${TOPDIR}/hab-identity'
 {
-    printf 'COMPULAB_HAB_ENABLE = "1"\n'
-    printf 'COMPULAB_HAB_KEY_DIR = "%s"\n' "$key_dir"
-    printf 'COMPULAB_HAB_KEY_BITS = "%s"\n' "$bits"
-    cat <<'EOF'
-COMPULAB_HAB_CST = "${TOPDIR}/cst-4.0.1/linux64/bin/cst"
-COMPULAB_HAB_SRKTOOL = "${TOPDIR}/cst-4.0.1/linux64/bin/srktool"
-PREFERRED_VERSION_u-boot-compulab = "2026.04"
-EOF
+    printf 'require conf/distro/include/compulab-hab.inc\n'
+    if [[ $identity != "$build/hab-identity" ]]; then
+        printf 'COMPULAB_HAB_KEY_DIR = "%s"\n' "$identity"
+    fi
+    if [[ $bits != 2048 ]]; then
+        printf 'COMPULAB_HAB_KEY_BITS = "%s"\n' "$bits"
+    fi
 } > "$work/local.body"
-update_config "$build/conf/local.conf" "$work/local.body"
+update_config "$build/conf/local.conf" "$work/local.body" 1
 printf 'Configured noninteractive HABv4 signing in %s\n' "$build"
-printf 'Build signed bootloader, kernel and public fuse values with: bitbake compulab-hab-artifacts\n'
+printf 'Build signed bootloader, kernel, FIT and public fuse values with: bitbake compulab-hab-artifacts\n'

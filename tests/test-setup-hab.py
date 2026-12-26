@@ -55,11 +55,50 @@ with tempfile.TemporaryDirectory(prefix="hab-setup-test.") as directory:
     lines = password.splitlines()
     assert len(lines) == 2 and lines[0] == lines[1] and len(lines[0]) == 64
     assert password not in original_local
-    assert 'COMPULAB_HAB_CST = "${TOPDIR}/cst-4.0.1/linux64/bin/cst"' in local.read_text()
+    hab_include = "require conf/distro/include/compulab-hab.inc"
+    assert local.read_text().splitlines().count(hab_include) == 1
+    managed = local.read_text().split("# BEGIN compulab-hab setup\n", 1)[1].split("# END compulab-hab setup", 1)[0]
+    assert managed == hab_include + "\n"
 
     setup(root)
     assert snapshot(identity) == original_identity
     assert local.read_bytes() == original_local and layers.read_bytes() == original_layers
+
+    # Migrate standalone FIT/HAB includes into the managed block without
+    # re-including the FIT producer, changing keys or overwriting backups.
+    original_backup = local.with_name("local.conf.before-hab").read_bytes()
+    # Older setup versions wrote all common defaults into local.conf.
+    old_settings = '''COMPULAB_HAB_ENABLE = "1"
+COMPULAB_HAB_KEY_DIR = "${TOPDIR}/hab-identity"
+COMPULAB_HAB_KEY_BITS = "2048"
+COMPULAB_HAB_CST = "${TOPDIR}/cst-4.0.1/linux64/bin/cst"
+COMPULAB_HAB_SRKTOOL = "${TOPDIR}/cst-4.0.1/linux64/bin/srktool"
+PREFERRED_VERSION_u-boot-compulab = "2026.04"
+'''
+    local.write_text(local.read_text().replace(hab_include + "\n", old_settings))
+    setup(root)
+    assert local.read_bytes() == original_local
+    assert snapshot(identity) == original_identity
+    for include_name in ("compulab-fitimage.inc", "compulab-hab-fitimage.inc", "compulab-hab.inc"):
+        local.write_text(f"require conf/distro/include/{include_name}\n" + local.read_text())
+        setup(root)
+        assert local.read_bytes() == original_local
+        assert snapshot(identity) == original_identity
+        assert local.with_name("local.conf.before-hab").read_bytes() == original_backup
+
+    # Preserve comments and unrelated settings while removing duplicates.
+    local.write_text("  include conf/distro/include/compulab-fitimage.inc # Existing FIT setup\n"
+                     "# require conf/distro/include/compulab-fitimage.inc\n"
+                     'COMPULAB_HAB_FIT_ADDRESS = "0x49000000"\n' + local.read_text())
+    setup(root)
+    assert local.read_text().splitlines().count(hab_include) == 1
+    assert "# Existing FIT setup\n" in local.read_text()
+    assert "# require conf/distro/include/compulab-fitimage.inc\n" in local.read_text()
+    assert 'COMPULAB_HAB_FIT_ADDRESS = "0x49000000"' in local.read_text()
+    migrated_local = local.read_bytes()
+    setup(root)
+    assert local.read_bytes() == migrated_local
+    assert snapshot(identity) == original_identity
 
     # Explicitly reuse an identity outside its default location.
     external = root / "existing-identity"
@@ -103,5 +142,21 @@ with tempfile.TemporaryDirectory(prefix="hab-setup-test.") as directory:
         signed.seek(0x8000)
         assert signed.read(4) == bytes.fromhex("d1002041")
     assert output.with_suffix(".signed.csf.bin").stat().st_size > 0
+
+    # A non-default key size remains a local override and survives reuse.
+    large_build = root / "rsa4096"
+    (large_build / "conf").mkdir(parents=True)
+    (large_build / "conf/local.conf").write_text('MACHINE = "iot-gate-imx8pv2"\n')
+    (large_build / "conf/bblayers.conf").write_text('BBLAYERS = ""\n')
+    (large_build / "cst-4.0.1.tgz").symlink_to(archive)
+    setup(large_build, "--key-bits", "4096")
+    large_local = large_build / "conf/local.conf"
+    assert 'COMPULAB_HAB_KEY_BITS = "4096"' in large_local.read_text()
+    assert "COMPULAB_HAB_KEY_DIR" not in large_local.read_text()
+    large_config = large_local.read_bytes()
+    large_identity = snapshot(large_build / "hab-identity")
+    setup(large_build)
+    assert large_local.read_bytes() == large_config
+    assert snapshot(large_build / "hab-identity") == large_identity
 
 print("Real CST setup checks passed: generation, identity reuse, failure handling and signing")

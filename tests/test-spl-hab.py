@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Compile the patched production pre-load hook with a mocked HAB ROM API.
+"""Compile the upstream production pre-load hook with a mocked HAB ROM API.
 
-Usage: tests/test-spl-hab.py /path/to/unpatched/u-boot-compulab-2026.04
+Usage: tests/test-spl-hab.py /path/to/u-boot-compulab-2026.04
 No source files in the supplied checkout are modified.
 """
+import os
 import pathlib
 import subprocess
 import sys
@@ -12,13 +13,29 @@ import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[1]
 source = pathlib.Path(sys.argv[1]).resolve()
-patch = root / "recipes-bsp/u-boot/files/0001-imx-compulab-authenticate-binman-embedded-FIT.patch"
+signing_class = (root / "classes/compulab-hab-signing.bbclass").read_text()
+guard = signing_class.split("compulab_hab_check_uboot() {", 1)[1].split("\n}\n", 1)[0]
 with tempfile.TemporaryDirectory(prefix="compulab-spl-hab-") as directory:
     work = pathlib.Path(directory)
     target = work / "arch/arm/mach-imx/spl.c"
     target.parent.mkdir(parents=True)
     target.write_bytes((source / "arch/arm/mach-imx/spl.c").read_bytes())
-    subprocess.run(["patch", "-s", "-p1", "-i", str(patch)], cwd=work, check=True)
+    (work / "cmd").mkdir()
+    (work / "cmd/bootm.c").write_bytes((source / "cmd/bootm.c").read_bytes())
+    # Check the source requirement against complete and incomplete checkouts.
+    def check_guard(enabled):
+        return subprocess.run(["bash", "-c", "bbfatal() { exit 1; }; check() {" + guard + "\n}; check"],
+                              env=dict(os.environ, S=str(work), COMPULAB_HAB_ENABLE=enabled),
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+
+    assert check_guard("0") == 0
+    assert check_guard("1") == 0, "Use U-Boot with both upstream HAB fixes"
+    for required in (target, work / "cmd/bootm.c"):
+        original = required.read_bytes()
+        required.write_text("/* Upstream HAB hook missing. */\n")
+        assert check_guard("0") == 0
+        assert check_guard("1") != 0
+        required.write_bytes(original)
     text = target.read_text()
     body = text.split("void *spl_load_simple_fit_fix_load(const void *fit)\n{", 1)[1]
     body = body.split("#endif", 1)[0] + "\n#endif\n}\n"

@@ -1,6 +1,6 @@
 FILESEXTRAPATHS:prepend := "${THISDIR}/../u-boot/files:"
 inherit compulab-hab-signing
-SRC_URI:append = "${@' file://compulab-hab.cfg file://0001-imx-compulab-authenticate-binman-embedded-FIT.patch' if d.getVar('COMPULAB_HAB_ENABLE') == '1' else ''}"
+SRC_URI:append = "${@' file://compulab-hab.cfg' if d.getVar('COMPULAB_HAB_ENABLE') == '1' else ''}"
 
 # This recipe configures its family matrix inside do_compile, so apply the
 # security fragment after each target rather than using UBOOT_CONFIG_FRAGMENTS.
@@ -27,6 +27,7 @@ compulab_compile_machine() {
 }
 
 do_compile:prepend () {
+    compulab_hab_check_uboot
     compulab_hab_setup
 }
 

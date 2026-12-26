@@ -12,10 +12,15 @@ PACKAGE_ARCH = "${MACHINE_ARCH}"
 COMPATIBLE_MACHINE = "(compulab-mx8mp)"
 COMPULAB_HAB_KERNEL_ADDRESS ?= "0x40400000"
 COMPULAB_HAB_KERNEL_IMAGE ?= "${DEPLOY_DIR_IMAGE}/Image"
-COMPULAB_HAB_FIT_IMAGE ?= "${@(d.getVar('DEPLOY_DIR_IMAGE') + '/fitImage') if d.getVar('COMPULAB_FITIMAGE') == '1' else ''}"
+COMPULAB_HAB_FIT_IMAGE ?= "${@os.path.join(d.getVar('DEPLOY_DIR_IMAGE'), d.getVar('KERNEL_DEPLOYSUBDIR') or '', 'fitImage') if d.getVar('COMPULAB_FITIMAGE') == '1' else ''}"
 COMPULAB_HAB_FIT_ADDRESS ?= "0x48000000"
+COMPULAB_HAB_FIT_DEPENDS ?= "${@'linux-yocto-fitimage:do_deploy' if d.getVar('COMPULAB_FITIMAGE') == '1' else ''}"
 do_compile[depends] += "u-boot-compulab:do_deploy virtual/kernel:do_deploy"
-do_compile[depends] += "${@'linux-yocto-fitimage:do_deploy' if d.getVar('COMPULAB_FITIMAGE') == '1' else ''}"
+do_compile[depends] += "${COMPULAB_HAB_FIT_DEPENDS}"
+# Generated FITs are tracked through their producer task. Existing external
+# inputs need a content checksum so replacing the file triggers re-signing.
+do_compile[file-checksums] += "${@d.getVar('COMPULAB_HAB_FIT_IMAGE') + ':True' if d.getVar('COMPULAB_HAB_FIT_IMAGE') and not d.getVar('COMPULAB_HAB_FIT_DEPENDS') else ''}"
+do_compile[cleandirs] = "${B}"
 COMPULAB_HAB_SRK_CERT_CHECKSUMS = "${@' '.join('%s/crts/SRK%d_sha256_%s_65537_v3_ca_crt.pem:True' % (d.getVar('COMPULAB_HAB_KEY_DIR'), n, d.getVar('COMPULAB_HAB_KEY_BITS')) for n in range(1, 5)) if d.getVar('COMPULAB_HAB_ENABLE') == '1' else ''}"
 do_compile[file-checksums] += "${COMPULAB_HAB_SRK_CERT_CHECKSUMS}"
 

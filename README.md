@@ -16,6 +16,11 @@ bash ../sources/meta-compulab-hab/scripts/setup-hab.sh \
 
 The wrapper invokes `compulab-hab setup`, then updates `conf/bblayers.conf`
 and `conf/local.conf` in marked blocks, backing up originals as `.before-hab`.
+The managed settings automatically require `compulab-hab.inc`, enabling
+signing, FIT generation and image deployment. Existing standalone includes
+of `compulab-fitimage.inc`, `compulab-hab-fitimage.inc` or `compulab-hab.inc`
+are consolidated into that block to avoid duplicate inclusion. Other settings
+and comments are preserved. Re-running setup does not overwrite the backups.
 Without `--tools`, it searches `CST_TOOLS_SOURCE`, `COMPULAB_HAB_TOOL`,
 `$BUILDDIR/workspace/sources/cst-tools`, then PATH.
 
@@ -35,19 +40,31 @@ layout. See the cst-tools README for exact filenames and offline setup.
 Host setup uses Bash, OpenSSL, curl, GNU tar/coreutils, awk, grep and flock,
 plus the libraries needed by the supplied Linux x86-64 CST binaries.
 
-Generated settings:
+For a standard identity and 2048-bit keys, the generated settings contain
+only this directive inside the managed block:
 
 ```bitbake
-COMPULAB_HAB_ENABLE = "1"
-COMPULAB_HAB_KEY_DIR = "${TOPDIR}/hab-identity"
-COMPULAB_HAB_KEY_BITS = "2048"
-COMPULAB_HAB_CST = "${TOPDIR}/cst-4.0.1/linux64/bin/cst"
-COMPULAB_HAB_SRKTOOL = "${TOPDIR}/cst-4.0.1/linux64/bin/srktool"
-PREFERRED_VERSION_u-boot-compulab = "2026.04"
+require conf/distro/include/compulab-hab.inc
 ```
 
-Without CST path overrides, the signing class uses executables staged through
-`cst-tools-native` and its `imx-cst-native` dependency. The layer provides
+The include enables HAB, selects U-Boot 2026.04, and supplies defaults for
+`${TOPDIR}/hab-identity`, 2048-bit keys and the CST/srktool executables under
+`${TOPDIR}/cst-4.0.1/linux64/bin`. Setup writes local overrides only for an
+external identity directory or a detected non-default key size. Re-running
+setup replaces older generated assignments with the shared include and the
+required overrides. The markers remain for idempotent configuration updates.
+Custom CST and srktool paths can also be overridden in `local.conf`.
+
+The HAB include sets `WKS_BOOT_SIZE = "256M"` for the boot partition. The
+additional signed Image and FIT files increase its payload, and FAT stores
+kernel/bootloader symlink aliases as separate copies. Wic's initial size
+estimate counts their shared targets only once, so the earlier 128 MiB
+setting can run out of space during `mcopy`. To select another minimum,
+set `WKS_BOOT_SIZE` after the HAB include in `local.conf`.
+
+When HAB is enabled directly without this include, the signing class defaults
+to executables staged through `cst-tools-native` and its `imx-cst-native`
+dependency. The layer provides
 target, native and SDK variants of the Bash scripts and NXP CST 4.0.1.
 The layer depends on `meta-oe` and `meta-bsp-imx8mp`.
 
@@ -93,12 +110,19 @@ Additional outputs under `tmp/deploy/images/${MACHINE}/`:
 | `hab/binman/nxp.csf-output-blob.*` | CSF signatures |
 | `hab/layout/` | Public stage data and offsets for standalone re-signing |
 
-Both signatures are checked after compilation. The CompuLab SPL patch loads
+Both signatures are checked after compilation. The CompuLab SPL hook loads
 the complete embedded FIT at `CONFIG_SPL_LOAD_FIT_ADDRESS`, validates its IVT
 pointers and calls HAB before extracting payloads. Authentication failure is
 fatal on closed devices. HAB retains its normal permissive behavior on open
 devices, so inspect `hab_status` during testing. Other targets retain their
-existing authentication path.
+existing authentication path. Use `u-boot-compulab_v2026.04-imx8mp` at
+`ca3a4ead67e` or later. This includes the SPL embedded-FIT hook
+(`324bb27b701c`) and the `bootm` selected-image authentication fix
+(`9d1f6634959`). The branch's `configs/hab.config` contains the matching
+standalone HAB settings. The layer applies no U-Boot source patches; a source
+check rejects older pinned revisions missing either hook. Publish the U-Boot
+updates before using the remote branch for a fresh Yocto build. The tests
+exercise the integrated U-Boot source directly without applying patches.
 
 `bitbake compulab-bootloader` signs all selected
 `COMPULAB_BOOTLOADER_MACHINES`, including `flash.bin-with-env`. Compressed
@@ -132,19 +156,76 @@ Load `Image.signed` at the configured address, run the command in
 `hab_auth_img.cmd`, and run `booti` only if authentication succeeds. A raw
 Image signature does not cover a separately loaded DTB, overlays or initramfs.
 
-When `COMPULAB_FITIMAGE = "1"`, the recipe also depends on
-`linux-yocto-fitimage:do_deploy` and signs the resulting `fitImage`.
-Alternatively set `COMPULAB_HAB_FIT_IMAGE` to an existing embedded-data FIT
-and arrange its producer dependency as needed. The default FIT load address
-is `COMPULAB_HAB_FIT_ADDRESS = "0x48000000"`.
-Outputs are `fitImage.signed`, its `.data`, `.csf.txt`, `.csf.bin` sidecars,
-and `hab_auth_fit.cmd`.
+### Enable Linux FIT signing
+
+`scripts/setup-hab.sh` automatically adds this to the managed block in
+`conf/local.conf`:
+
+```bitbake
+require conf/distro/include/compulab-hab.inc
+```
+
+This replaces the need to include `compulab-fitimage.inc` separately. It
+enables the BSP FIT producer and HAB signing, adds `compulab-hab-artifacts`
+to the image, and includes `fitImage.signed` and `hab_auth_fit.cmd` in the
+Wic boot partition. The signing address defaults to
+`COMPULAB_HAB_FIT_ADDRESS = "0x48000000"`; it is the address of the complete
+signed FIT, not the kernel load address stored inside that FIT.
+
+Build just the deployment artifacts, or the complete image:
+
+```bash
+bitbake -c deploy compulab-hab-artifacts
+bitbake <image-recipe>
+```
+
+The artifact recipe waits for `linux-yocto-fitimage:do_deploy` and signs its
+`fitImage`, including when `KERNEL_DEPLOYSUBDIR` is set. Outputs under
+`tmp/deploy/images/${MACHINE}/` are:
+
+| Output | Contents |
+|---|---|
+| `fitImage.signed` | Complete FIT, alignment padding, HAB IVT and CSF |
+| `fitImage.signed.data` | Authenticated bytes including the IVT |
+| `fitImage.signed.csf.txt`, `fitImage.signed.csf.bin` | CST configuration and signature |
+| `hab_auth_fit.cmd` | U-Boot authentication command for the configured address |
+
+The package installs the signed FIT and command under `/boot`. Existing
+builds that already include `compulab-fitimage.inc` can continue to build
+`compulab-hab-artifacts` directly; the new include additionally connects
+signing to image construction and boot-partition population.
+Re-run setup to update an existing build configuration and migrate old
+standalone FIT/HAB include lines automatically.
+
+For an existing embedded-data FIT built outside BitBake, use:
+
+```bitbake
+COMPULAB_HAB_FIT_IMAGE = "/absolute/path/to/fitImage"
+COMPULAB_HAB_FIT_DEPENDS = ""
+```
+
+Its content contributes to the signing task checksum. For a FIT produced by
+another recipe, set `COMPULAB_HAB_FIT_DEPENDS = "my-fit-recipe:do_deploy"`
+instead, and point `COMPULAB_HAB_FIT_IMAGE` at that recipe's deployed file.
+These overrides do not require the new include when signing artifacts only.
 
 FIT signing wraps the entire embedded-data FIT in HABv4 IVT/CSF authentication.
 External-data FITs (`mkimage -E`) are rejected. This is distinct from FIT
-signature-node verification. Load the signed FIT at the signing address,
-authenticate with the generated command, and call `bootm` only on success.
-The existing board boot script is not changed automatically.
+signature-node verification. Load the signed FIT at the signing address.
+The layer's HAB-enabled U-Boot `bootm` authenticates the selected image buffer
+before normal image processing, including when its explicit address differs
+from `loadaddr`. FIT configuration and subimage arguments are preserved.
+Authentication failure stops the boot according to the existing HAB policy.
+The generated `hab_auth_fit.cmd` remains available for manual diagnostics.
+
+With the BSP loader, select `fitImage.signed` through the `fitimage` variable.
+An older U-Boot that reports `Not valid image format for Authentication`
+despite successful manual FIT authentication may still inspect the default
+`loadaddr` instead of the explicit `bootm` address. As a temporary test, set
+`loadaddr` to the FIT signing/load address before running `bsp_bootcmd`.
+The U-Boot fix resolves this address selection without changing the default
+load address or skipping authentication. The existing board boot script is
+not changed automatically.
 
 Optionally add `compulab-hab-artifacts` to `IMAGE_INSTALL`. It installs the
 signed bootloader, kernel, command files and `fuse.out` under `/boot`, plus
@@ -178,13 +259,18 @@ must first be rebuilt with the required HAB layout.
 CST_TOOLS_SOURCE=/absolute/path/to/cst-tools ./tests/test-hab.sh
 ./tests/test-layer-config.py
 CST_TOOLS_SOURCE=/absolute/path/to/cst-tools ./tests/test-setup-hab.py "$BUILDDIR/cst-4.0.1"
-./tests/test-spl-hab.py /path/to/unpatched/u-boot-compulab-2026.04
+./tests/test-spl-hab.py /path/to/u-boot-compulab-2026.04
+python3 ./tests/test-bootm-hab.py /path/to/u-boot-compulab-2026.04
 ```
 
 The signing tests live with cst-tools. Its `tests/test-real-hab.sh` additionally
 exercises actual CST with a fresh temporary identity and optional real
 bootloader/Image/FIT inputs. The layer's setup test checks unattended
 identity generation/reuse and configuration idempotence. The SPL test checks
-the patched hook with a mocked HAB ROM API. Optional layer tests use Python;
+the upstream hook with a mocked HAB ROM API. Optional layer tests use Python;
 all production signing and setup scripts are Bash.
+The bootm test exercises the production wrapper and FIT argument parsers
+with a mocked authentication API: explicit/default addresses, configurations,
+overlay chains, subimages, legacy images and failure propagation. It does
+not authenticate signatures with a ROM or access hardware.
 Host checks do not replace HAB authentication and boot validation on a board.
